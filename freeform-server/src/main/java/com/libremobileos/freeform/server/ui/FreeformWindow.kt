@@ -74,14 +74,21 @@ class FreeformWindow(
     private val rotationWatcher = object : IRotationWatcher.Stub() {
         override fun onRotationChanged(rotation: Int) {
             dlog(TAG, "onRotationChanged($rotation)")
-            defaultDisplayWidth = context.resources.displayMetrics.widthPixels
-            defaultDisplayHeight = context.resources.displayMetrics.heightPixels
-            defaultDisplayRotation = context.display.rotation
+            updateDisplayInfo(rotation)
             measureSize()
             handler.post {
                 changeOrientation()
-                if (freeformConfig.isHangUp) toHangUp()
-                else makeSureFreeformInScreen()
+                if (freeformConfig.isHangUp) {
+                    toHangUp()
+                } else {
+                    setSidebarAwarePosition()
+                    val layout = freeformWindowView ?: freeformLayout
+                    if (layout != null) {
+                        runCatching { windowManager.updateViewLayout(layout, windowParams) }
+                            .onFailure { Slog.e(TAG, "updateViewLayout on rotation failed: $it") }
+                    }
+                    makeSureFreeformInScreen()
+                }
             }
             measureScale()
             LMOFreeformServiceHolder.resizeFreeform(
@@ -118,6 +125,12 @@ class FreeformWindow(
         private const val CONTROL_MODE_GESTURE = "Gesture"
         private const val LEGACY_BUTTON_MODE = "0"
         private const val LEGACY_GESTURE_MODE = "1"
+        private const val FREEFORM_CHROME_HEIGHT_DP = 56f
+        private const val LANDSCAPE_TOTAL_HEIGHT_RATIO = 0.84f
+        private const val LANDSCAPE_MIN_CONTENT_HEIGHT_RATIO = 0.65f
+        private const val LANDSCAPE_WIDTH_TO_HEIGHT_RATIO = 0.56f
+        private const val LANDSCAPE_MAX_WIDTH_RATIO = 0.30f
+        private const val LANDSCAPE_LEFT_MARGIN_RATIO = 0.048f
     }
 
     init {
@@ -251,13 +264,31 @@ class FreeformWindow(
         return true
     }
 
+    private fun updateDisplayInfo(rotationOverride: Int? = null) {
+        context.display.getDisplayInfo(defaultDisplayInfo)
+        val infoRotation = defaultDisplayInfo.rotation
+        val targetRotation = rotationOverride ?: infoRotation
+        var width = defaultDisplayInfo.logicalWidth.takeIf { it > 0 }
+            ?: context.resources.displayMetrics.widthPixels
+        var height = defaultDisplayInfo.logicalHeight.takeIf { it > 0 }
+            ?: context.resources.displayMetrics.heightPixels
+        if (rotationOverride != null && ((targetRotation - infoRotation) and 1) != 0) {
+            val tmp = width
+            width = height
+            height = tmp
+        }
+        defaultDisplayRotation = targetRotation
+        defaultDisplayWidth = width
+        defaultDisplayHeight = height
+    }
+
     /**
      * get freeform screen dimen / freeform view dimen
      */
     private fun populateFreeformConfig() {
+        updateDisplayInfo()
         measureSize()
         measureScale()
-        context.display.getDisplayInfo(defaultDisplayInfo)
         val maxRefreshRate = context.display.supportedModes
             .maxOfOrNull { it.refreshRate } ?: defaultDisplayInfo.refreshRate
         freeformConfig.apply {
@@ -272,16 +303,20 @@ class FreeformWindow(
     }
 
     fun measureSize() {
-        val isPortrait = defaultDisplayRotation == Surface.ROTATION_0 ||
-                defaultDisplayRotation == Surface.ROTATION_180
+        val isPortrait = defaultDisplayWidth <= defaultDisplayHeight
         freeformConfig.apply {
-            height = (defaultDisplayHeight * (if (isPortrait) 0.4 else 0.7)).roundToInt()
-            width = if (isPortrait) {
-                (defaultDisplayWidth * 0.7).roundToInt()
+            if (isPortrait) {
+                height = (defaultDisplayHeight * 0.4f).roundToInt()
+                width = (defaultDisplayWidth * 0.7f).roundToInt()
             } else {
-                // Landscape: increase width by 1.6x while preserving aspect ratio base
-                val baseWidth = defaultDisplayHeight * defaultDisplayHeight / defaultDisplayWidth
-                (baseWidth * 1.6).roundToInt()
+                // Landscape: tall portrait window on the left (~25% screen width, ~84% total height with chrome)
+                val chromeHeight = (FREEFORM_CHROME_HEIGHT_DP * context.resources.displayMetrics.density).roundToInt()
+                val targetTotalHeight = (defaultDisplayHeight * LANDSCAPE_TOTAL_HEIGHT_RATIO).roundToInt()
+                val minContentHeight = (defaultDisplayHeight * LANDSCAPE_MIN_CONTENT_HEIGHT_RATIO).roundToInt()
+                height = max(targetTotalHeight - chromeHeight, minContentHeight)
+                val targetWidth = (defaultDisplayHeight * LANDSCAPE_WIDTH_TO_HEIGHT_RATIO).roundToInt()
+                val maxWidth = (defaultDisplayWidth * LANDSCAPE_MAX_WIDTH_RATIO).roundToInt()
+                width = min(targetWidth, maxWidth).coerceAtMost((height * 0.85f).roundToInt())
             }
             dlog(TAG, "measureSize: isPortrait=$isPortrait width=$width height=$height")
         }
@@ -722,13 +757,14 @@ class FreeformWindow(
     private fun setSidebarAwarePosition() {
         val isLandscape = defaultDisplayWidth > defaultDisplayHeight
         val windowWidth = freeformConfig.width
-        val margin = 80 // pixels from edge
+        val margin = (defaultDisplayWidth * LANDSCAPE_LEFT_MARGIN_RATIO).roundToInt()
         
         windowParams.apply {
+            gravity = Gravity.CENTER
             if (isLandscape) {
-                // Landscape: position on left side of screen
+                // Landscape: position on left side of screen, vertically centered
                 x = -(defaultDisplayWidth / 2) + (windowWidth / 2) + margin
-                y = 0 // center vertically
+                y = 0
             } else {
                 // Portrait: center on screen
                 x = 0 // center horizontally
