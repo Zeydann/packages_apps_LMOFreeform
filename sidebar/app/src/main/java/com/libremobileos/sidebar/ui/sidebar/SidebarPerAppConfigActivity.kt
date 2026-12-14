@@ -9,18 +9,18 @@ package com.libremobileos.sidebar.ui.sidebar
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import com.libremobileos.sidebar.ui.theme.SidebarTheme
+import androidx.core.view.WindowCompat
+import com.android.settingslib.spa.framework.theme.SettingsTheme
 
 class SidebarPerAppConfigActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         
         setContent {
-            SidebarTheme {
-                SidebarPerAppConfigScreen()
+            SettingsTheme {
+                SidebarPerAppConfigScreen(onBack = { finish() })
             }
         }
     }

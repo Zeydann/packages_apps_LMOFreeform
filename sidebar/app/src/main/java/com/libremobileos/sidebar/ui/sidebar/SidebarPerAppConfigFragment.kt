@@ -17,30 +17,31 @@ import android.view.ViewGroup
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.Fragment
 import com.android.settingslib.spa.framework.compose.rememberDrawablePainter
-import com.android.settingslib.spa.framework.theme.SettingsDimension
-import com.android.settingslib.spa.widget.preference.SwitchPreference
-import com.android.settingslib.spa.widget.preference.SwitchPreferenceModel
+import com.android.settingslib.spa.framework.theme.SettingsTheme
 import com.android.settingslib.spa.widget.scaffold.SettingsScaffold
-import com.android.settingslib.spa.widget.ui.Category
 import com.libremobileos.sidebar.R
 import com.libremobileos.sidebar.app.SidebarApplication
-import com.libremobileos.sidebar.ui.theme.SidebarTheme
 import com.android.settingslib.spa.framework.compose.LocalNavController
 import com.android.settingslib.spa.framework.compose.NavControllerWrapper
 import androidx.compose.runtime.CompositionLocalProvider
@@ -60,7 +61,7 @@ class SidebarPerAppConfigFragment : Fragment() {
     ): View {
         return ComposeView(requireContext()).apply {
             setContent {
-                SidebarTheme {
+                SettingsTheme {
                     val activity = LocalContext.current as? Activity
                     SidebarPerAppConfigScreen(onBack = { activity?.finish() })
                 }
@@ -114,59 +115,78 @@ fun SidebarPerAppConfigScreen(onBack: () -> Unit = {}) {
                     .fillMaxSize()
                     .padding(paddingValues)
             ) {
-                Category(title = stringResource(R.string.sidebar_per_app_config)) {
-                    Text(
-                        text = stringResource(R.string.sidebar_auto_enable_selected_apps_summary),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 16.dp,
-                            bottom = 16.dp
-                        )
+                Text(
+                    text = stringResource(R.string.sidebar_per_app_config),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(
+                        start = 32.dp,
+                        end = 16.dp,
+                        top = 12.dp,
+                        bottom = 4.dp
                     )
-                    
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        label = { Text("Search apps") },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = "Search"
-                            )
-                        },
-                        trailingIcon = if (searchQuery.isNotEmpty()) {
-                            {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(
-                                        Icons.Default.Clear,
-                                        contentDescription = "Clear search"
-                                      )
-                                }
+                )
+
+                Text(
+                    text = stringResource(R.string.sidebar_auto_enable_selected_apps_summary),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(
+                        start = 32.dp,
+                        end = 16.dp,
+                        bottom = 12.dp
+                    )
+                )
+                
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Search apps") },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = "Search"
+                        )
+                    },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    Icons.Default.Clear,
+                                    contentDescription = "Clear search"
+                                )
                             }
-                        } else null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = 16.dp,
-                                end = 16.dp,
-                                bottom = 8.dp
-                            ),
-                        singleLine = true
-                    )
-                    
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
+                        }
+                    } else null,
+                    shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
                             start = 16.dp,
                             end = 16.dp,
-                            top = 8.dp,
-                            bottom = 16.dp
-                        )
-                    ) {
-                        items(filteredApps) { appInfo ->
+                            bottom = 12.dp
+                        ),
+                    singleLine = true
+                )
+                
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 4.dp,
+                        bottom = 24.dp
+                    )
+                ) {
+                    itemsIndexed(
+                        items = filteredApps,
+                        key = { _, appInfo -> appInfo.packageName }
+                    ) { index, appInfo ->
+                        ExpressivePreferenceCard(
+                            index = index,
+                            count = filteredApps.size
+                        ) {
                             SidebarPerAppListItem(
                                 appInfo = appInfo,
                                 sharedPrefs = sharedPrefs
@@ -185,28 +205,45 @@ fun SidebarPerAppListItem(
     sharedPrefs: android.content.SharedPreferences
 ) {
     val autoApps = sharedPrefs.getStringSet(SidebarPerAppConfigFragment.PREF_AUTO_APPS, emptySet()) ?: emptySet()
-    var isChecked by rememberSaveable { mutableStateOf(autoApps.contains(appInfo.packageName)) }
-    
+    var isChecked by rememberSaveable(appInfo.packageName) { mutableStateOf(autoApps.contains(appInfo.packageName)) }
+
+    val onToggle: (Boolean) -> Unit = { newValue ->
+        isChecked = newValue
+        val currentAutoApps = sharedPrefs.getStringSet(SidebarPerAppConfigFragment.PREF_AUTO_APPS, emptySet())?.toMutableSet() ?: mutableSetOf()
+
+        if (newValue) {
+            currentAutoApps.add(appInfo.packageName)
+        } else {
+            currentAutoApps.remove(appInfo.packageName)
+        }
+
+        sharedPrefs.edit()
+            .putStringSet(SidebarPerAppConfigFragment.PREF_AUTO_APPS, currentAutoApps)
+            .apply()
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+            .toggleable(
+                value = isChecked,
+                onValueChange = onToggle,
+                role = Role.Switch
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // App icon
         Image(
             painter = rememberDrawablePainter(appInfo.icon),
             contentDescription = appInfo.label,
-            modifier = Modifier.size(48.dp)
+            modifier = Modifier.size(44.dp)
         )
         
         Spacer(modifier = Modifier.width(16.dp))
         
-        // App info column
         Column(
             modifier = Modifier.weight(1f)
         ) {
-            // App name - now properly themed
             Text(
                 text = appInfo.label,
                 style = MaterialTheme.typography.bodyLarge,
@@ -215,7 +252,6 @@ fun SidebarPerAppListItem(
                 overflow = TextOverflow.Ellipsis
             )
             
-            // Package name - now properly themed
             Text(
                 text = appInfo.packageName,
                 style = MaterialTheme.typography.bodySmall,
@@ -224,23 +260,18 @@ fun SidebarPerAppListItem(
                 overflow = TextOverflow.Ellipsis
             )
         }
+
+        Spacer(modifier = Modifier.width(12.dp))
         
-        // Switch
         Switch(
             checked = isChecked,
-            onCheckedChange = { newValue ->
-                isChecked = newValue
-                val currentAutoApps = sharedPrefs.getStringSet(SidebarPerAppConfigFragment.PREF_AUTO_APPS, emptySet())?.toMutableSet() ?: mutableSetOf()
-                
-                if (newValue) {
-                    currentAutoApps.add(appInfo.packageName)
-                } else {
-                    currentAutoApps.remove(appInfo.packageName)
-                }
-                
-                sharedPrefs.edit()
-                    .putStringSet(SidebarPerAppConfigFragment.PREF_AUTO_APPS, currentAutoApps)
-                    .apply()
+            onCheckedChange = null,
+            thumbContent = {
+                Icon(
+                    imageVector = if (isChecked) Icons.Filled.Check else Icons.Filled.Close,
+                    contentDescription = null,
+                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                )
             }
         )
     }
