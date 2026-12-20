@@ -5,6 +5,7 @@ import android.app.prediction.AppPredictionContext
 import android.app.prediction.AppPredictionManager
 import android.app.prediction.AppPredictor
 import android.app.prediction.AppTarget
+import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -57,6 +58,7 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
     private val _sidebarAppList = MutableStateFlow<List<AppInfo>>(emptyList())
 
     private val predictedAppList = MutableStateFlow<List<AppInfo>>(emptyList())
+    private val recentAppList = MutableStateFlow<List<AppInfo>>(emptyList())
 
     private val appContext = application.applicationContext
     private val launcherApps = application.getSystemService(Context.LAUNCHER_APPS_SERVICE)!! as LauncherApps
@@ -71,11 +73,14 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
         set(value) {
             if (field == value) return
             field = value
+            if (!callbacksRegistered) return
             if (value) {
                 registerAppPredictionCallback()
+                refreshRecentApps()
             } else {
                 unregisterAppPredictionCallback()
                 predictedAppList.value = emptyList()
+                recentAppList.value = emptyList()
             }
         }
 
@@ -135,7 +140,6 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
             if (!showPredictedApps) return
             logger.d("appPredictionCallback targets: ${targets.size}")
             predictedAppList.value = targets
-                .take(MAX_PREDICTED_APPS)
                 .mapNotNull { target ->
                     runCatching {
                         val info = application.packageManager.getApplicationInfo(target.packageName, PackageManager.GET_ACTIVITIES)
@@ -158,6 +162,7 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
                         logger.e("failed to add $target: ", e)
                     }.getOrNull()
                 }
+                .take(MAX_PREDICTED_APPS)
         }
     }
 
@@ -204,6 +209,7 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
         private const val ALL_APP_PACKAGE = "com.libremobileos.sidebar"
         private const val ALL_APP_ACTIVITY = "com.libremobileos.sidebar.ui.all_app.AllAppActivity"
         private const val MAX_PREDICTED_APPS = 6
+        private const val RECENT_APPS_LOOKBACK_MS = 14L * 24 * 60 * 60 * 1000
         const val KEY_SHOW_PREDICTED_APPS = "sidebar_show_predicted_apps"
     }
 
@@ -216,7 +222,10 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
         logger.d("registerCallbacks")
         initSidebarAppList()
         launcherApps.registerCallback(launcherAppsCallback)
-        if (showPredictedApps) registerAppPredictionCallback()
+        if (showPredictedApps) {
+            registerAppPredictionCallback()
+            refreshRecentApps()
+        }
         sharedPrefs.registerOnSharedPreferenceChangeListener(sharedPrefsListener)
         registerUserProfileReceiver()
         callbacksRegistered = true
@@ -227,7 +236,7 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
         logger.d("unregisterCallbacks")
         launcherApps.unregisterCallback(launcherAppsCallback)
         sharedPrefs.unregisterOnSharedPreferenceChangeListener(sharedPrefsListener)
-        if (showPredictedApps) unregisterAppPredictionCallback()
+        unregisterAppPredictionCallback()
         appContext.unregisterReceiver(userProfileReceiver)
         viewModelScope.coroutineContext.cancelChildren()
         callbacksRegistered = false
@@ -251,19 +260,85 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
             logger.e("appPredictionManager is null!")
             return
         }
-        appPredictor = appPredictionManager.createAppPredictionSession(
-            AppPredictionContext.Builder(appContext)
-                .setUiSurface("hotseat")
-                .setPredictedTargetCount(MAX_PREDICTED_APPS)
-                .build()
-        ).apply {
-            registerPredictionUpdates(handlerExecutor, appPredictionCallback)
-            requestPredictionUpdate()
+        runCatching {
+            appPredictor = appPredictionManager.createAppPredictionSession(
+                AppPredictionContext.Builder(appContext)
+                    .setUiSurface("hotseat")
+                    .setPredictedTargetCount(MAX_PREDICTED_APPS)
+                    .build()
+            ).apply {
+                registerPredictionUpdates(handlerExecutor, appPredictionCallback)
+                requestPredictionUpdate()
+            }
+        }.onFailure { e ->
+            logger.e("failed to register app prediction callback: ", e)
+            appPredictor = null
         }
     }
 
     private fun unregisterAppPredictionCallback() {
-        appPredictor?.unregisterPredictionUpdates(appPredictionCallback)
+        appPredictor?.let { predictor ->
+            predictor.unregisterPredictionUpdates(appPredictionCallback)
+            predictor.destroy()
+        }
+        appPredictor = null
+    }
+
+    private fun refreshRecentApps() {
+        if (!showPredictedApps) {
+            recentAppList.value = emptyList()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val apps: List<AppInfo> = runCatching {
+                val usageStatsManager =
+                    appContext.getSystemService(UsageStatsManager::class.java)
+                        ?: return@runCatching emptyList<AppInfo>()
+                val now = System.currentTimeMillis()
+                val stats = usageStatsManager.queryUsageStats(
+                    UsageStatsManager.INTERVAL_DAILY,
+                    now - RECENT_APPS_LOOKBACK_MS,
+                    now
+                ).orEmpty()
+                stats
+                    .asSequence()
+                    .filter { it.lastTimeUsed > 0 }
+                    .sortedByDescending { it.lastTimeUsed }
+                    .map { it.packageName }
+                    .distinct()
+                    .filter { it != appContext.packageName }
+                    .mapNotNull { packageName -> buildRecentAppInfo(packageName) }
+                    .take(MAX_PREDICTED_APPS)
+                    .toList()
+            }.onFailure { e ->
+                logger.e("failed to load recent apps: ", e)
+            }.getOrDefault(emptyList<AppInfo>())
+            logger.d("refreshRecentApps: $apps")
+            recentAppList.value = apps
+        }
+    }
+
+    private fun buildRecentAppInfo(packageName: String): AppInfo? {
+        return runCatching {
+            val launchComponent = appContext.packageManager
+                .getLaunchIntentForPackage(packageName)?.component
+                ?: return null
+            val userId = UserHandle.myUserId()
+            if (!userManager.isSidebarUserAllowed(userId)) return null
+            if (!application.isResizeableActivity(launchComponent)) return null
+            val info = appContext.packageManager.getApplicationInfo(
+                packageName,
+                PackageManager.GET_ACTIVITIES
+            )
+            if (!info.enabled) return null
+            AppInfo(
+                info.loadLabel(appContext.packageManager).toString(),
+                application.getBadgedIcon(info, UserHandle.of(userId)),
+                info.packageName,
+                launchComponent.className,
+                userId
+            )
+        }.getOrNull()
     }
 
     private fun registerUserProfileReceiver() {
@@ -282,7 +357,7 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
     private fun initSidebarAppList() {
         viewModelScope.launch(Dispatchers.IO) {
             repository.getAllSidebarAppsByFlow()
-                .combine(predictedAppList) { sidebarApps, predictedApps ->
+                .combine(predictedAppList, recentAppList) { sidebarApps, predictedApps, recentApps ->
                     mutableListOf<AppInfo>().apply {
                         logger.d("initSidebarAppList: sidebarApps=$sidebarApps predictedApps=$predictedApps")
                         // first add the pinned apps
@@ -298,9 +373,10 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
                                 repository.deleteSidebarApp(entity.packageName, entity.activityName, entity.userId)
                             }
                         }
-                        // then the predicted apps
+                        // then the predicted apps, falling back to recent apps when predictions are unavailable
+                        val suggestedApps = predictedApps.ifEmpty { recentApps }
                         addAll(
-                            predictedApps.filter { sidebarApps?.contains(it)?.not() ?: true }
+                            suggestedApps.filter { sidebarApps?.contains(it)?.not() ?: true }
                         )
                     }
                 }
