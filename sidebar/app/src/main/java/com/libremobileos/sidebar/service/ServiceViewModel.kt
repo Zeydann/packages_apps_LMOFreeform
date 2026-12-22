@@ -356,10 +356,13 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
 
     private fun initSidebarAppList() {
         viewModelScope.launch(Dispatchers.IO) {
+            val suggestedAppList = predictedAppList.combine(recentAppList) { predictedApps, recentApps ->
+                predictedApps.ifEmpty { recentApps }
+            }
             repository.getAllSidebarAppsByFlow()
-                .combine(predictedAppList, recentAppList) { sidebarApps, predictedApps, recentApps ->
+                .combine(suggestedAppList) { sidebarApps, suggestedApps ->
                     mutableListOf<AppInfo>().apply {
-                        logger.d("initSidebarAppList: sidebarApps=$sidebarApps predictedApps=$predictedApps")
+                        logger.d("initSidebarAppList: sidebarApps=$sidebarApps suggestedApps=$suggestedApps")
                         // first add the pinned apps
                         sidebarApps?.forEach { entity ->
                             if (!userManager.isSidebarUserAllowed(entity.userId)) {
@@ -374,7 +377,6 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
                             }
                         }
                         // then the predicted apps, falling back to recent apps when predictions are unavailable
-                        val suggestedApps = predictedApps.ifEmpty { recentApps }
                         addAll(
                             suggestedApps.filter { sidebarApps?.contains(it)?.not() ?: true }
                         )
