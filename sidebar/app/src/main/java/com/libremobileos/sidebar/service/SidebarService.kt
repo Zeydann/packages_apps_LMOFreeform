@@ -118,6 +118,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         const val SIDELINE_POSITION_X = "sideline_position_x"
         const val SIDELINE_POSITION_Y_PORTRAIT = "sideline_position_y_portrait"
         const val SIDELINE_POSITION_Y_LANDSCAPE = "sideline_position_y_landscape"
+        const val ACTION_SHOW_SIDEBAR = "com.libremobileos.sidebar.SHOW_SIDEBAR"
     }
 
     override fun onBind(intent: Intent): IBinder? {
@@ -130,6 +131,11 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             logger.d("not starting for non-system user $userId")
             stopSelf()
             return START_STICKY // this is just to skip the rest of the code
+        }
+
+        if (intent?.action == ACTION_SHOW_SIDEBAR && serviceStarted) {
+            showSidebarOnRequest()
+            return START_STICKY
         }
 
         logger.d("starting service for user $userId")
@@ -160,6 +166,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             override fun onRemove() {
                 logger.d("sidebar view removed")
                 isShowingSidebar = false
+                if (!isShowingSideline) viewModel.unregisterCallbacks()
                 val masterEnabled = sharedPrefs.getBoolean(SIDELINE, false)
                 val autoEnabled = sharedPrefs.getBoolean(SidebarMonitorService.KEY_AUTO_ENABLED_TEMP, false)
                 val shouldShowService = masterEnabled || autoEnabled
@@ -180,6 +187,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         
         logger.d("screenWidth=$screenWidth screenHeight=$screenHeight showSideline=$showSideline autoEnabled=$autoEnabled")
         if (shouldShow) showView()
+        if (intent?.action == ACTION_SHOW_SIDEBAR) showSidebarOnRequest()
         return START_STICKY
     }
 
@@ -261,6 +269,13 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 updateSidebarVisibility()
             }
         }
+    }
+
+    /** Opens the sidebar for another system app, even while the sideline is hidden. */
+    private fun showSidebarOnRequest() {
+        if (isShowingSidebar) return
+        viewModel.registerCallbacks()
+        showSidebar()
     }
 
     override fun showSidebar() {
